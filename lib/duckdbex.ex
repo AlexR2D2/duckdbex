@@ -334,6 +334,23 @@ defmodule Duckdbex do
     do: Duckdbex.NIF.columns(query_result)
 
   @doc """
+  Returns DuckDB logical type names in the same order as `columns/1`.
+
+  Reads the result metadata without consuming rows, even for an empty result.
+
+  ## Examples
+
+    iex> {:ok, db} = Duckdbex.open()
+    iex> {:ok, conn} = Duckdbex.connection(db)
+    iex> {:ok, res} = Duckdbex.query(conn, "SELECT 1 AS id, 0::DECIMAL(12,2) AS amount")
+    iex> Duckdbex.column_types(res)
+    ["INTEGER", "DECIMAL(12,2)"]
+  """
+  @spec column_types(query_result()) :: [String.t()] | {:error, reason()}
+  def column_types(query_result) when is_reference(query_result),
+    do: Duckdbex.NIF.column_types(query_result)
+
+  @doc """
   Fetches a data chunk from the query result.
 
   Returns empty list if there are no more results to fetch.

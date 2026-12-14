@@ -1,5 +1,8 @@
 # Changelog
 
+Unreleased
+- Added `Duckdbex.column_types/1` to read logical type names from a query result without fetching rows.
+
 0.7.1
 - [DuckDB v2.0.1 Bugfix Release](https://github.com/duckdb/duckdb/releases/tag/v2.0.1)
 

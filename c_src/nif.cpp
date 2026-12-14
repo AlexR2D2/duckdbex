@@ -561,6 +561,27 @@ columns(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
 }
 
 static ERL_NIF_TERM
+column_types(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+  if (argc != 1)
+    return enif_make_badarg(env);
+
+  auto result = get_resource<duckdb::QueryResult>(env, argv[0]);
+  if (!result)
+    return enif_make_badarg(env);
+
+  if (result->data->HasError())
+    return nif::make_error_tuple(env, result->data->GetError());
+
+  const auto &types = result->data->GetTypes();
+  ERL_NIF_TERM list = enif_make_list(env, 0);
+  for (auto i = types.size(); i > 0; --i) {
+    auto type = nif::make_binary_term(env, types[i - 1].ToString());
+    list = enif_make_list_cell(env, type, list);
+  }
+  return list;
+}
+
+static ERL_NIF_TERM
 fetch_chunk(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   if (argc != 1)
     return enif_make_badarg(env);
@@ -954,6 +975,7 @@ static ErlNifFunc nif_funcs[] = {
   {"is_auto_commit", 1, is_auto_commit, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"has_active_transaction", 1, has_active_transaction, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"columns", 1, columns, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"column_types", 1, column_types, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"fetch_chunk", 1, fetch_chunk, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"fetch_all", 1, fetch_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"appender", 2, catch_appender_exceptions<appender>, ERL_NIF_DIRTY_JOB_IO_BOUND},

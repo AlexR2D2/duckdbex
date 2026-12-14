@@ -75,6 +75,9 @@ defmodule Duckdbex.NIF do
   @spec columns(query_result()) :: list(binary()) | {:error, reason()}
   def columns(_query_result), do: :erlang.nif_error(:not_loaded)
 
+  @spec column_types(query_result()) :: list(binary()) | {:error, reason()}
+  def column_types(_query_result), do: :erlang.nif_error(:not_loaded)
+
   @spec fetch_chunk(query_result()) :: list() | {:error, reason()}
   def fetch_chunk(_query_result), do: :erlang.nif_error(:not_loaded)
 

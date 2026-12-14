@@ -105,6 +105,27 @@ defmodule DuckdbexTest do
     assert ["one_column_name", "2"] = Duckdbex.columns(result)
   end
 
+  test "column_types/1 returns types in column order without consuming rows" do
+    assert {:ok, db} = Duckdbex.open()
+    assert {:ok, conn} = Duckdbex.connection(db)
+
+    assert {:ok, result} =
+             Duckdbex.query(conn, "SELECT $1::BIGINT AS id, NULL::VARCHAR AS name", [1])
+
+    assert ["id", "name"] = Duckdbex.columns(result)
+    assert ["BIGINT", "VARCHAR"] = Duckdbex.column_types(result)
+    assert [[1, nil]] = Duckdbex.fetch_all(result)
+  end
+
+  test "column_types/1 preserves decimal and list types for an empty result" do
+    assert {:ok, db} = Duckdbex.open()
+    assert {:ok, conn} = Duckdbex.connection(db)
+    assert {:ok, result} = Duckdbex.query(conn, "SELECT NULL::DECIMAL(12,2), [1, 2] WHERE false")
+
+    assert ["DECIMAL(12,2)", "INTEGER[]"] = Duckdbex.column_types(result)
+    assert [] = Duckdbex.fetch_all(result)
+  end
+
   test "fetch_chunk/1" do
     assert {:ok, db} = Duckdbex.open()
     assert {:ok, conn} = Duckdbex.connection(db)
