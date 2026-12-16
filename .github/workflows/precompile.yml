@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  DUCKDBEX_VERSION: "0.7.1"
+  DUCKDBEX_VERSION: "0.7.2"
   DUCKDB_VERSION: "2.0.1"
 
 jobs:

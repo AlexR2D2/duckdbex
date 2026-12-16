@@ -1,6 +1,6 @@
 # Changelog
 
-Unreleased
+0.7.2
 - Added `Duckdbex.column_types/1` to read logical types as atoms and tuples (e.g. `:integer`, `{:decimal, 12, 2}`) without fetching rows.
 
 0.7.1
