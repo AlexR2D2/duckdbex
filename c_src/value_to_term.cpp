@@ -1,5 +1,6 @@
 #include "value_to_term.h"
 #include "duckdb.hpp"
+#include "duckdb/common/types/geometry_crs.hpp"
 #include "duckdb/common/types/time.hpp"
 #include "duckdb/common/types/uuid.hpp"
 #include "term.h"
@@ -83,6 +84,77 @@ ERL_NIF_TERM nif::logical_type_to_term(ErlNifEnv* env, const duckdb::LogicalType
       return make_atom(env, "any");
     default:
       return make_atom(env, "unknown");
+  }
+}
+
+ERL_NIF_TERM nif::column_type_to_term(ErlNifEnv* env, const duckdb::LogicalType& type) {
+  using Id = duckdb::LogicalTypeId;
+  if (type.IsJSONType())
+    return make_atom(env, "json");
+  if (type.HasAlias())
+    return enif_make_tuple2(env, make_atom(env, "alias"), make_binary_term(env, type.ToString()));
+
+  switch (type.id()) {
+    case Id::VARCHAR:
+      return make_atom(env, "varchar");
+    case Id::CHAR:
+      return make_atom(env, "char");
+    case Id::BIT:
+      return make_atom(env, "bit");
+    case Id::BIGNUM:
+      return make_atom(env, "bignum");
+    case Id::TIME_NS:
+      return make_atom(env, "time_ns");
+    case Id::SQLNULL:
+      return make_atom(env, "null");
+    case Id::TYPE:
+      return make_atom(env, "type");
+    case Id::DECIMAL:
+      return enif_make_tuple3(env, make_atom(env, "decimal"),
+        enif_make_uint(env, duckdb::DecimalType::GetWidth(type)),
+        enif_make_uint(env, duckdb::DecimalType::GetScale(type)));
+    case Id::LIST:
+      return enif_make_tuple2(env, make_atom(env, "list"),
+        column_type_to_term(env, duckdb::ListType::GetChildType(type)));
+    case Id::ARRAY:
+      return enif_make_tuple3(env, make_atom(env, "array"),
+        column_type_to_term(env, duckdb::ArrayType::GetChildType(type)),
+        enif_make_uint64(env, duckdb::ArrayType::GetSize(type)));
+    case Id::MAP:
+      return enif_make_tuple3(env, make_atom(env, "map"),
+        column_type_to_term(env, duckdb::MapType::KeyType(type)),
+        column_type_to_term(env, duckdb::MapType::ValueType(type)));
+    case Id::STRUCT:
+    case Id::TUPLE:
+    case Id::UNION: {
+      const auto& children = duckdb::StructType::GetChildTypes(type);
+      // DuckDB stores the UNION tag before the user-defined fields.
+      const size_t first = type.id() == Id::UNION ? 1 : 0;
+      auto fields = enif_make_list(env, 0);
+      for (auto i = children.size(); i > first; --i) {
+        const auto& [name, child] = children[i - 1];
+        auto field = column_type_to_term(env, child);
+        if (type.id() != Id::TUPLE)
+          field = enif_make_tuple2(env, make_binary_term(env, name.GetIdentifierName()), field);
+        fields = enif_make_list_cell(env, field, fields);
+      }
+      return enif_make_tuple2(env, logical_type_to_term(env, type), fields);
+    }
+    case Id::ENUM: {
+      auto labels = enif_make_list(env, 0);
+      for (auto i = duckdb::EnumType::GetSize(type); i > 0; --i) {
+        auto label = duckdb::EnumType::GetString(type, i - 1);
+        labels = enif_make_list_cell(env, make_binary_term(env, label.GetData(), label.GetSize()), labels);
+      }
+      return enif_make_tuple2(env, make_atom(env, "enum"), labels);
+    }
+    case Id::GEOMETRY:
+      if (duckdb::GeoType::HasCRS(type))
+        return enif_make_tuple2(env, make_atom(env, "geometry"),
+          make_binary_term(env, duckdb::GeoType::GetCRS(type).GetDefinition()));
+      return make_atom(env, "geometry");
+    default:
+      return logical_type_to_term(env, type);
   }
 }
 

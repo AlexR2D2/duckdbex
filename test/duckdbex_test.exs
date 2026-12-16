@@ -113,7 +113,7 @@ defmodule DuckdbexTest do
              Duckdbex.query(conn, "SELECT $1::BIGINT AS id, NULL::VARCHAR AS name", [1])
 
     assert ["id", "name"] = Duckdbex.columns(result)
-    assert ["BIGINT", "VARCHAR"] = Duckdbex.column_types(result)
+    assert [:bigint, :varchar] = Duckdbex.column_types(result)
     assert [[1, nil]] = Duckdbex.fetch_all(result)
   end
 
@@ -122,8 +122,30 @@ defmodule DuckdbexTest do
     assert {:ok, conn} = Duckdbex.connection(db)
     assert {:ok, result} = Duckdbex.query(conn, "SELECT NULL::DECIMAL(12,2), [1, 2] WHERE false")
 
-    assert ["DECIMAL(12,2)", "INTEGER[]"] = Duckdbex.column_types(result)
+    assert [{:decimal, 12, 2}, {:list, :integer}] = Duckdbex.column_types(result)
     assert [] = Duckdbex.fetch_all(result)
+  end
+
+  test "column_types/1 preserves nested types, field order and enum labels" do
+    assert {:ok, db} = Duckdbex.open()
+    assert {:ok, conn} = Duckdbex.connection(db)
+
+    assert {:ok, result} =
+             Duckdbex.query(conn, """
+             SELECT NULL::STRUCT("Prices" MAP(VARCHAR, DECIMAL(18,2)[]), ids INTEGER[3]),
+                    NULL::UNION(num INTEGER, txt VARCHAR),
+                    NULL::TUPLE(JSON, ENUM('red', 'blue'))
+             """)
+
+    assert [
+             {:struct,
+              [
+                {"Prices", {:map, :varchar, {:list, {:decimal, 18, 2}}}},
+                {"ids", {:array, :integer, 3}}
+              ]},
+             {:union, [{"num", :integer}, {"txt", :varchar}]},
+             {:tuple, [:json, {:enum, ["red", "blue"]}]}
+           ] = Duckdbex.column_types(result)
   end
 
   test "fetch_chunk/1" do

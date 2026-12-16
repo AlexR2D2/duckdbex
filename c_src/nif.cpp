@@ -575,7 +575,7 @@ column_types(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   const auto &types = result->data->GetTypes();
   ERL_NIF_TERM list = enif_make_list(env, 0);
   for (auto i = types.size(); i > 0; --i) {
-    auto type = nif::make_binary_term(env, types[i - 1].ToString());
+    auto type = nif::column_type_to_term(env, types[i - 1]);
     list = enif_make_list_cell(env, type, list);
   }
   return list;

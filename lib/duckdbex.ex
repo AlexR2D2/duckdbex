@@ -11,6 +11,54 @@ defmodule Duckdbex do
   @type query_result() :: reference()
   @type appender :: reference()
 
+  @type column_type() ::
+          :boolean
+          | :tinyint
+          | :smallint
+          | :integer
+          | :bigint
+          | :hugeint
+          | :utinyint
+          | :usmallint
+          | :uinteger
+          | :ubigint
+          | :uhugeint
+          | :bignum
+          | :float
+          | :double
+          | {:decimal, pos_integer(), non_neg_integer()}
+          | :date
+          | :time
+          | :time_ns
+          | :time_tz
+          | :timestamp
+          | :timestamp_sec
+          | :timestamp_ms
+          | :timestamp_ns
+          | :timestamp_tz
+          | :timestamp_tz_ns
+          | :interval
+          | :char
+          | :varchar
+          | :bit
+          | :blob
+          | :uuid
+          | :json
+          | :variant
+          | :geometry
+          | {:geometry, String.t()}
+          | {:list, column_type()}
+          | {:array, column_type(), pos_integer()}
+          | {:map, column_type(), column_type()}
+          | {:struct | :union, [{String.t(), column_type()}]}
+          | {:tuple, [column_type()]}
+          | {:enum, [String.t()]}
+          | {:alias, String.t()}
+          | :type
+          | :null
+          | :any
+          | :unknown
+
   @doc """
   Creates a DuckDB config object.
 
@@ -334,9 +382,16 @@ defmodule Duckdbex do
     do: Duckdbex.NIF.columns(query_result)
 
   @doc """
-  Returns DuckDB logical type names in the same order as `columns/1`.
+  Returns DuckDB logical types in the same order as `columns/1`.
 
   Reads the result metadata without consuming rows, even for an empty result.
+  Simple types are atoms such as `:integer` and `:varchar`. Tuples preserve
+  type parameters, including decimal precision and scale, array length and
+  nested types. For example, `INTEGER[]` becomes `{:list, :integer}` and
+  `INTEGER[3]` becomes `{:array, :integer, 3}`.
+
+  Struct and union fields are ordered `{name, type}` pairs. Field names and
+  enum labels are strings.
 
   ## Examples
 
@@ -344,9 +399,9 @@ defmodule Duckdbex do
     iex> {:ok, conn} = Duckdbex.connection(db)
     iex> {:ok, res} = Duckdbex.query(conn, "SELECT 1 AS id, 0::DECIMAL(12,2) AS amount")
     iex> Duckdbex.column_types(res)
-    ["INTEGER", "DECIMAL(12,2)"]
+    [:integer, {:decimal, 12, 2}]
   """
-  @spec column_types(query_result()) :: [String.t()] | {:error, reason()}
+  @spec column_types(query_result()) :: [column_type()] | {:error, reason()}
   def column_types(query_result) when is_reference(query_result),
     do: Duckdbex.NIF.column_types(query_result)
 
