@@ -170,6 +170,7 @@ jobs:
           asdf set elixir ${ELIXIR_VERSION}-otp-${ELIXIR_OTP_VERSION}
 
       - name: Install libomp and ccache
+        if: matrix.arch == 'arm64-apple-darwin'
         run: |
           brew install libomp ccache
           echo "$(brew --prefix)/bin" >> $GITHUB_PATH
@@ -187,13 +188,13 @@ jobs:
           mv value_to_term_new.cpp c_src/value_to_term.cpp
 
       - name: Pre-compile NIF library
+        env:
+          CC: ${{ matrix.arch == 'arm64-apple-darwin' && 'ccache clang' || 'clang' }}
+          CXX: ${{ matrix.arch == 'arm64-apple-darwin' && 'ccache clang++' || 'clang++' }}
         run: |
           export ELIXIR_MAKE_CACHE_DIR=$(pwd)/cache
           mkdir -p "${ELIXIR_MAKE_CACHE_DIR}"
           mix deps.get
-          export CC="ccache clang"
-          export CXX="ccache clang++"
-          export CXXFLAGS="-std=c++11"
           export MAKEFLAGS="-j$(sysctl -n hw.ncpu)"
           mix elixir_make.precompile
 
