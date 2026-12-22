@@ -1,5 +1,9 @@
 # Changelog
 
+Unreleased
+- Added `Duckdbex.stream_statement/1,2` to read a result without materializing it. `execute_statement/1,2` streamed until 0.5.x, but since 0.6.0 (DuckDB 2.0) it computes the whole result before returning.
+- `fetch_chunk/1` and `fetch_all/1` return `{:error, reason}` when a streamed query fails while its rows are fetched. Until 0.5.x they returned `[]` or partial rows.
+
 0.7.2
 - Added `Duckdbex.column_types/1` to read logical types as atoms and tuples (e.g. `:integer`, `{:decimal, 12, 2}`) without fetching rows.
 

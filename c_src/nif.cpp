@@ -360,6 +360,7 @@ prepare_statement(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   return nif::make_ok_tuple(env, resource_builder.make_and_release_resource(env));
 }
 
+template <bool Streaming>
 static ERL_NIF_TERM
 execute_statement(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   auto stmtres = get_resource<duckdb::PreparedStatement>(env, argv[0]);
@@ -378,7 +379,7 @@ execute_statement(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
     if (named_result != NamedBindResult::OK)
       return named_bind_error(env, named_result, failing_name);
 
-    result = stmtres->data->Execute(named_values);
+    result = Streaming ? stmtres->data->Submit(named_values) : stmtres->data->Execute(named_values);
   } else {
     if (params_types.size()) {
       if (argc != 2)
@@ -392,7 +393,20 @@ execute_statement(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
         return nif::make_error_tuple(env, error_message);
     }
 
-    result = stmtres->data->Execute(query_params);
+    result = Streaming ? stmtres->data->Submit(query_params) : stmtres->data->Execute(query_params);
+  }
+
+  if (Streaming && !result->HasError()) {
+    // DuckDB rolls back a write whose result is dropped unread, so only reads are streamed.
+    if (duckdb::StreamsByDefault(stmtres->data->GetStatementType(), *result, false)) {
+      ErlangResourceBuilder<QueryStream> resource_builder(
+        query_stream_nif_type,
+        duckdb::make_uniq<QueryStream>(std::move(result)));
+
+      return nif::make_ok_tuple(env, resource_builder.make_and_release_resource(env));
+    }
+
+    result->Complete();
   }
 
   if (result->HasError())
@@ -534,12 +548,13 @@ has_active_transaction(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   return nif::make_ok_tuple(env, nif::make_atom(env, connres->data->HasActiveTransaction() ? "true" : "false"));
 }
 
+template <class Result>
 static ERL_NIF_TERM
 columns(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   if (argc != 1)
     return enif_make_badarg(env);
 
-  auto result = get_resource<duckdb::QueryResult>(env, argv[0]);
+  auto result = get_resource<Result>(env, argv[0]);
   if (!result)
     return enif_make_badarg(env);
 
@@ -560,12 +575,13 @@ columns(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   }
 }
 
+template <class Result>
 static ERL_NIF_TERM
 column_types(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   if (argc != 1)
     return enif_make_badarg(env);
 
-  auto result = get_resource<duckdb::QueryResult>(env, argv[0]);
+  auto result = get_resource<Result>(env, argv[0]);
   if (!result)
     return enif_make_badarg(env);
 
@@ -581,12 +597,13 @@ column_types(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   return list;
 }
 
+template <class Result>
 static ERL_NIF_TERM
 fetch_chunk(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   if (argc != 1)
     return enif_make_badarg(env);
 
-  auto result = get_resource<duckdb::QueryResult>(env, argv[0]);
+  auto result = get_resource<Result>(env, argv[0]);
   if (!result)
     return enif_make_badarg(env);
 
@@ -597,9 +614,11 @@ fetch_chunk(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
 
   std::vector<ERL_NIF_TERM> rows;
 
-  duckdb::unique_ptr<duckdb::DataChunk> chunk;
-  duckdb::ErrorData error;
-  if (result->data->TryFetchOrError(chunk, error) && chunk) {
+  auto chunk = result->data->Fetch();
+  if (result->data->HasError())
+    return nif::make_error_tuple(env, result->data->GetError());
+
+  if (chunk) {
     duckdb::idx_t rows_count = chunk->size();
     duckdb::idx_t columns_count = chunk->ColumnCount();
 
@@ -622,12 +641,13 @@ fetch_chunk(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   }
 }
 
+template <class Result>
 static ERL_NIF_TERM
 fetch_all(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   if (argc != 1)
     return enif_make_badarg(env);
 
-  auto result = get_resource<duckdb::QueryResult>(env, argv[0]);
+  auto result = get_resource<Result>(env, argv[0]);
   if (!result)
     return enif_make_badarg(env);
 
@@ -638,9 +658,7 @@ fetch_all(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
 
   std::vector<ERL_NIF_TERM> rows;
 
-  duckdb::unique_ptr<duckdb::DataChunk> chunk;
-  duckdb::ErrorData error;
-  while (result->data->TryFetchOrError(chunk, error) && chunk) {
+  while (auto chunk = result->data->Fetch()) {
     duckdb::idx_t rows_count = chunk->size();
     duckdb::idx_t columns_count = chunk->ColumnCount();
     for (duckdb::idx_t row = 0; row < rows_count; row++) {
@@ -656,6 +674,9 @@ fetch_all(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
       rows.push_back(enif_make_list_from_array(env, &columns[0], columns_count));
     }
   }
+
+  if (result->data->HasError())
+    return nif::make_error_tuple(env, result->data->GetError());
 
   if (rows.size())
     return enif_make_list_from_array(env, &rows[0], rows.size());
@@ -834,6 +855,9 @@ release(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   if (auto res = get_resource<duckdb::QueryResult>(env, argv[0]))
     res->data = nullptr;
 
+  if (auto res = get_resource<QueryStream>(env, argv[0]))
+    res->data = nullptr;
+
   if (auto res = get_resource<duckdb::Connection>(env, argv[0]))
     res->data = nullptr;
 
@@ -911,6 +935,18 @@ on_load(ErlNifEnv* env, void** priv, ERL_NIF_TERM info) {
       return -1;
   }
 
+  query_stream_nif_type = enif_open_resource_type(
+    env,
+    "duckdbex",
+    "query_stream_nif_type",
+    resource_destructor<QueryStream>,
+    ERL_NIF_RT_CREATE,
+    NULL);
+
+  if (!query_stream_nif_type) {
+      return -1;
+  }
+
   prepared_statement_nif_type = enif_open_resource_type(
     env,
     "duckdbex",
@@ -949,6 +985,29 @@ catch_appender_exceptions(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
   }
 }
 
+// C++ exceptions must not escape a query NIF call into BEAM.
+template <ERL_NIF_TERM (*Function)(ErlNifEnv*, int, const ERL_NIF_TERM[])>
+static ERL_NIF_TERM
+catch_query_exceptions(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+  try {
+    return Function(env, argc, argv);
+  } catch (const std::exception& ex) {
+    return nif::make_error_tuple(env, duckdb::ErrorData(ex).Message());
+  } catch (...) {
+    return nif::make_error_tuple(env, "Unknown query exception");
+  }
+}
+
+// Calls the variant that matches the kind of result reference in argv[0].
+template <ERL_NIF_TERM (*OnResult)(ErlNifEnv*, int, const ERL_NIF_TERM[]),
+          ERL_NIF_TERM (*OnStream)(ErlNifEnv*, int, const ERL_NIF_TERM[])>
+static ERL_NIF_TERM
+result_or_stream(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+  return get_resource<QueryStream>(env, argv[0])
+    ? catch_query_exceptions<OnStream>(env, argc, argv)
+    : catch_query_exceptions<OnResult>(env, argc, argv);
+}
+
 static ErlNifFunc nif_funcs[] = {
   {"source_id", 0, source_id, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"library_version", 0, library_version, ERL_NIF_DIRTY_JOB_IO_BOUND},
@@ -965,8 +1024,10 @@ static ErlNifFunc nif_funcs[] = {
   {"query", 2, query_without_parameters, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"query", 3, query_with_parameters, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"prepare_statement", 2, prepare_statement, ERL_NIF_DIRTY_JOB_IO_BOUND},
-  {"execute_statement", 1, execute_statement, ERL_NIF_DIRTY_JOB_IO_BOUND},
-  {"execute_statement", 2, execute_statement, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"execute_statement", 1, execute_statement<false>, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"execute_statement", 2, execute_statement<false>, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"stream_statement", 1, catch_query_exceptions<execute_statement<true>>, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"stream_statement", 2, catch_query_exceptions<execute_statement<true>>, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"get_named_parameters", 1, get_named_parameters, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"begin_transaction", 1, begin_transaction, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"commit", 1, commit, ERL_NIF_DIRTY_JOB_IO_BOUND},
@@ -974,10 +1035,10 @@ static ErlNifFunc nif_funcs[] = {
   {"set_auto_commit", 2, set_auto_commit, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"is_auto_commit", 1, is_auto_commit, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"has_active_transaction", 1, has_active_transaction, ERL_NIF_DIRTY_JOB_IO_BOUND},
-  {"columns", 1, columns, ERL_NIF_DIRTY_JOB_IO_BOUND},
-  {"column_types", 1, column_types, ERL_NIF_DIRTY_JOB_IO_BOUND},
-  {"fetch_chunk", 1, fetch_chunk, ERL_NIF_DIRTY_JOB_IO_BOUND},
-  {"fetch_all", 1, fetch_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"columns", 1, result_or_stream<columns<duckdb::QueryResult>, columns<QueryStream>>, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"column_types", 1, result_or_stream<column_types<duckdb::QueryResult>, column_types<QueryStream>>, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"fetch_chunk", 1, result_or_stream<fetch_chunk<duckdb::QueryResult>, fetch_chunk<QueryStream>>, ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"fetch_all", 1, result_or_stream<fetch_all<duckdb::QueryResult>, fetch_all<QueryStream>>, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"appender", 2, catch_appender_exceptions<appender>, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"appender", 3, catch_appender_exceptions<appender>, ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"appender_add_row", 2, catch_appender_exceptions<appender_add_row>, ERL_NIF_DIRTY_JOB_IO_BOUND},

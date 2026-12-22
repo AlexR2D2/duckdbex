@@ -1,6 +1,9 @@
 #pragma once
 #include "duckdb.hpp"
+#include "duckdb/main/query_result_stream.hpp"
 #include <erl_nif.h>
+
+typedef duckdb::QueryResultStream<> QueryStream;
 
 /*
  * Erlang resources
@@ -10,6 +13,7 @@ static ErlNifResourceType* database_nif_type = nullptr;
 static ErlNifResourceType* config_nif_type = nullptr;
 static ErlNifResourceType* connection_nif_type = nullptr;
 static ErlNifResourceType* query_result_nif_type = nullptr;
+static ErlNifResourceType* query_stream_nif_type = nullptr;
 static ErlNifResourceType* prepared_statement_nif_type = nullptr;
 static ErlNifResourceType* appender_nif_type = nullptr;
 
@@ -119,6 +123,14 @@ template <>
 inline erlang_resource<duckdb::QueryResult>* get_resource(ErlNifEnv* env, ERL_NIF_TERM term) {
   erlang_resource<duckdb::QueryResult>* resource = nullptr;
   if(enif_get_resource(env, term, query_result_nif_type, (void**)&resource) && resource->data)
+    return resource;
+  return nullptr;
+}
+
+template <>
+inline erlang_resource<QueryStream>* get_resource(ErlNifEnv* env, ERL_NIF_TERM term) {
+  erlang_resource<QueryStream>* resource = nullptr;
+  if(enif_get_resource(env, term, query_stream_nif_type, (void**)&resource) && resource->data)
     return resource;
   return nullptr;
 }
