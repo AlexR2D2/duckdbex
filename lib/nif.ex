@@ -51,6 +51,13 @@ defmodule Duckdbex.NIF do
           {:ok, query_result()} | {:error, reason()}
   def execute_statement(_statement, _args), do: :erlang.nif_error(:not_loaded)
 
+  @spec stream_statement(statement()) :: {:ok, query_result()} | {:error, reason()}
+  def stream_statement(_statement), do: :erlang.nif_error(:not_loaded)
+
+  @spec stream_statement(statement(), list() | map()) ::
+          {:ok, query_result()} | {:error, reason()}
+  def stream_statement(_statement, _args), do: :erlang.nif_error(:not_loaded)
+
   @spec get_named_parameters(statement()) :: [{binary(), atom()}]
   def get_named_parameters(_statement), do: :erlang.nif_error(:not_loaded)
 

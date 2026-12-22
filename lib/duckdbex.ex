@@ -271,6 +271,52 @@ defmodule Duckdbex do
       do: Duckdbex.NIF.execute_statement(statement, args)
 
   @doc """
+  Execute the prepared statement and stream its rows as they are fetched
+
+  `execute_statement/1` computes the whole result before returning. Here the query
+  runs while the rows are fetched, and DuckDB buffers at most about
+  `streaming_buffer_size` (10 MiB by default) of rows that are not fetched yet.
+  An error can therefore appear in any `fetch_chunk/1` call, after earlier calls
+  returned rows.
+
+  Until the last chunk is fetched (`fetch_chunk/1` returns `[]`) or the result is
+  released with `release/1`, the connection is busy: any other query on it,
+  including `commit/1` and `rollback/1`, returns `{:error, reason}`.
+
+  Only a `SELECT` that writes nothing is streamed. Any other statement runs to
+  completion before this function returns, like `execute_statement/1`.
+
+  ## Examples
+
+    iex> {:ok, db} = Duckdbex.open()
+    iex> {:ok, conn} = Duckdbex.connection(db)
+    iex> {:ok, stmt} = Duckdbex.prepare_statement(conn, "SELECT 1;")
+    iex> {:ok, res} = Duckdbex.stream_statement(stmt)
+    iex> [[1]] = Duckdbex.fetch_chunk(res)
+    iex> [] = Duckdbex.fetch_chunk(res)
+  """
+  @spec stream_statement(statement()) :: {:ok, query_result()} | {:error, reason()}
+  def stream_statement(statement) when is_reference(statement),
+    do: Duckdbex.NIF.stream_statement(statement)
+
+  @doc """
+  Same as `stream_statement/1`, with the given list or map of parameters
+
+  ## Examples
+
+    iex> {:ok, db} = Duckdbex.open()
+    iex> {:ok, conn} = Duckdbex.connection(db)
+    iex> {:ok, stmt} = Duckdbex.prepare_statement(conn, "SELECT 1 WHERE $1 = 1;")
+    iex> {:ok, res} = Duckdbex.stream_statement(stmt, [1])
+    iex> [[1]] = Duckdbex.fetch_all(res)
+  """
+  @spec stream_statement(statement(), list() | map()) ::
+          {:ok, query_result()} | {:error, reason()}
+  def stream_statement(statement, args)
+      when is_reference(statement) and (is_list(args) or is_map(args)),
+      do: Duckdbex.NIF.stream_statement(statement, args)
+
+  @doc """
   Returns the named parameters of a prepared statement as `{name, type}` tuples.
 
   Positional parameters (`$1`, `$2`, ...) are not included.

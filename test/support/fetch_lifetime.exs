@@ -49,6 +49,12 @@ defmodule FetchLifetimeFixture do
     {result, statement}
   end
 
+  defp create_result("stream", conn) do
+    {:ok, statement} = Duckdbex.prepare_statement(conn, @sql)
+    {:ok, result} = Duckdbex.stream_statement(statement)
+    {result, statement}
+  end
+
   defp release_other_owners("connection", _db, _statement), do: :ok
 
   defp release_other_owners("all_owners", db, statement) do

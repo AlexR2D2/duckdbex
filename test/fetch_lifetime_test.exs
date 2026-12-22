@@ -2,7 +2,7 @@ defmodule Duckdbex.FetchLifetimeTest do
   use ExUnit.Case
 
   describe "fetch_all after releasing its connection" do
-    for query <- ["query", "query_params", "statement", "statement_params"],
+    for query <- ["query", "query_params", "statement", "statement_params", "stream"],
         release <- ["connection", "all_owners"] do
       @tag timeout: 30_000
       test "#{query} returns all rows after releasing #{release}" do
